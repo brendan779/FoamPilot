@@ -103,6 +103,15 @@ jobs:
           npm ci
           npm version "${{ inputs.version }}" --no-git-tag-version --allow-same-version
           npm run build:electron -- ${{ matrix.flag }}
+      - name: Verify macOS app signatures and architectures
+        if: steps.filter.outputs.run == 'true' && matrix.artifact == 'macos'
+        working-directory: electron-ui
+        run: |
+          for app in dist-electron/mac*/FoamPilot.app; do
+            echo "── $app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            lipo -archs "$app/Contents/MacOS/FoamPilot"
+          done
       - uses: actions/upload-artifact@v4
         if: steps.filter.outputs.run == 'true'
         with:

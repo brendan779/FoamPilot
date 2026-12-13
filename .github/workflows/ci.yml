@@ -63,6 +63,11 @@ jobs:
           cache-dependency-path: electron-ui/package-lock.json
       - run: npm ci
       - run: npm run dist:mac
+        env:
+          # electron-builder skips signing on PR builds by default. This build
+          # only ad-hoc signs (no certificates or secrets exist), so allow it:
+          # an unsigned arm64 app would not launch.
+          CSC_FOR_PULL_REQUEST: "true"
       - name: Check the app bundles are signed (ad-hoc) and launchable
         run: |
           for app in dist-electron/mac*/FoamPilot.app; do
