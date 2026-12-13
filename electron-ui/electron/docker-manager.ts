@@ -48,6 +48,7 @@ export interface AppConfig {
 }
 
 export class DockerManager {
+  private dockerBin: string | null = null;
   private dataDir: string;
   private composeFile: string;
   private envFile: string;
@@ -64,6 +65,48 @@ export class DockerManager {
 
   getComposeFile(): string {
     return this.composeFile;
+  }
+
+  /**
+   * Resolve the docker CLI to an absolute path.
+   * GUI apps launched from Finder/Dock on macOS get a minimal PATH that
+   * excludes /usr/local/bin, /opt/homebrew/bin and ~/.docker/bin, so a bare
+   * execFile("docker") fails with ENOENT even when Docker Desktop is
+   * installed and running. Search PATH first, then well-known install
+   * locations per platform. Falls back to "docker" (PATH lookup).
+   */
+  resolveDockerBinary(): string {
+    if (this.dockerBin) return this.dockerBin;
+    const exe = process.platform === "win32" ? "docker.exe" : "docker";
+    const candidates: string[] = [];
+    if (process.env.FOAMPILOT_DOCKER_PATH) candidates.push(process.env.FOAMPILOT_DOCKER_PATH);
+    for (const dir of (process.env.PATH || "").split(path.delimiter)) {
+      if (dir) candidates.push(path.join(dir, exe));
+    }
+    const home = os.homedir();
+    if (process.platform === "darwin") {
+      candidates.push(
+        "/usr/local/bin/docker",
+        "/opt/homebrew/bin/docker",
+        path.join(home, ".docker", "bin", "docker"),
+        "/Applications/Docker.app/Contents/Resources/bin/docker",
+      );
+    } else if (process.platform === "win32") {
+      const pf = process.env["ProgramFiles"] || "C:\\Program Files";
+      candidates.push(path.join(pf, "Docker", "Docker", "resources", "bin", "docker.exe"));
+    } else {
+      candidates.push("/usr/bin/docker", "/usr/local/bin/docker", path.join(home, ".docker", "bin", "docker"));
+    }
+    this.dockerBin = candidates.find((c) => { try { return fs.existsSync(c); } catch { return false; } }) ?? exe;
+    return this.dockerBin;
+  }
+
+  /** Environment for docker child processes, with PATH augmented so the
+   *  compose CLI plugin (~/.docker/cli-plugins) is discoverable from a GUI launch. */
+  private dockerEnv(): NodeJS.ProcessEnv {
+    const extra = ["/usr/local/bin", "/opt/homebrew/bin", path.join(os.homedir(), ".docker", "bin")];
+    const current = process.env.PATH || "";
+    return { ...process.env, PATH: [...extra, current].filter(Boolean).join(path.delimiter) };
   }
 
   /** Return host CPU count and total memory for UI validation bounds. */
@@ -162,9 +205,9 @@ export class DockerManager {
         this.updateEnvVersion(tag);
       }
 
-      const child = spawn("docker", [
+      const child = spawn(this.resolveDockerBinary(), [
         "compose", "-f", this.composeFile, "--env-file", this.envFile, "pull",
-      ], { stdio: ["ignore", "pipe", "pipe"] });
+      ], { stdio: ["ignore", "pipe", "pipe"], env: this.dockerEnv() });
 
       child.stdout?.on("data", (data: Buffer) => {
         const lines = data.toString().split("\n").filter(Boolean);
@@ -661,6 +704,17 @@ export class DockerManager {
 
   /** Start Docker Desktop and wait for the daemon to respond. */
   async startDockerDesktop(): Promise<{ ok: boolean; error?: string }> {
+    if (process.platform === "darwin") {
+      if (!fs.existsSync("/Applications/Docker.app")) {
+        return { ok: false, error: "Docker Desktop not found in /Applications." };
+      }
+      spawn("open", ["-a", "Docker"], { detached: true, stdio: "ignore" }).unref();
+      return this.waitForDaemon();
+    }
+    if (process.platform === "linux") {
+      spawn("systemctl", ["--user", "start", "docker-desktop"], { detached: true, stdio: "ignore" }).unref();
+      return this.waitForDaemon();
+    }
     // WSL kernel update is now done before Docker install (in the install-docker handler)
     const candidates = [
       path.join(process.env["ProgramFiles"] || "C:\\Program Files", "Docker", "Docker", "Docker Desktop.exe"),
@@ -675,7 +729,11 @@ export class DockerManager {
     // Launch Docker Desktop (non-blocking)
     spawn(exePath, [], { detached: true, stdio: "ignore" }).unref();
 
-    // Poll docker info with exponential backoff up to 120s
+    return this.waitForDaemon();
+  }
+
+  /** Poll docker info with exponential backoff up to 120s. */
+  private async waitForDaemon(): Promise<{ ok: boolean; error?: string }> {
     const start = Date.now();
     let delay = 2000;
     while (Date.now() - start < 120_000) {
@@ -740,7 +798,7 @@ export class DockerManager {
   /** Promisified execFile with a custom timeout. */
   private execWithTimeout(command: string, args: string[], timeoutMs: number): Promise<string> {
     return new Promise((resolve, reject) => {
-      execFile(command, args, { timeout: timeoutMs }, (err, stdout, stderr) => {
+      execFile(command === "docker" ? this.resolveDockerBinary() : command, args, { timeout: timeoutMs, env: this.dockerEnv() }, (err, stdout, stderr) => {
         if (err) {
           const error = err as any;
           error.stderr = stderr;
@@ -755,7 +813,7 @@ export class DockerManager {
   /** Promisified execFile wrapper. */
   private exec(command: string, args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
-      execFile(command, args, { timeout: 60000 }, (err, stdout, stderr) => {
+      execFile(command === "docker" ? this.resolveDockerBinary() : command, args, { timeout: 60000, env: this.dockerEnv() }, (err, stdout, stderr) => {
         if (err) {
           const error = err as any;
           error.stderr = stderr;

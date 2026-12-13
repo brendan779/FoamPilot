@@ -88,6 +88,27 @@ describe("DockerManager", () => {
     });
   });
 
+  describe("resolveDockerBinary() (macOS GUI PATH regression)", () => {
+    it("finds docker in a well-known location when PATH lookup would fail", async () => {
+      // Simulate Finder-launched app: docker only exists at a known install path
+      mockFs.existsSync = (p: string) =>
+        p.endsWith("/usr/local/bin/docker") || p.endsWith("/opt/homebrew/bin/docker") ||
+        p.includes(".docker") || p.includes("Docker.app") || p.endsWith("/usr/bin/docker");
+      mockExecFile.mockImplementation((_cmd: string, _args: string[], _opts: any, cb: Function) => {
+        cb(null, "27.0.3\n", "");
+      });
+      const status = await dm.checkDocker();
+      expect(status.installed).toBe(true);
+      expect(status.running).toBe(true);
+      const cmdUsed = mockExecFile.mock.calls[0][0] as string;
+      expect(cmdUsed).not.toBe("docker"); // resolved to an absolute path
+      expect(cmdUsed.endsWith("docker")).toBe(true);
+      // PATH passed to child includes docker plugin locations
+      const env = mockExecFile.mock.calls[0][2].env;
+      expect(env.PATH).toContain("/usr/local/bin");
+    });
+  });
+
   describe("checkCompose()", () => {
     it("should return true when docker compose is available", async () => {
       mockExecFile.mockImplementation((_cmd: string, _args: string[], _opts: any, cb: Function) => {
