@@ -20,12 +20,15 @@ vi.mock("child_process", () => ({
 // Mock fs
 const mockFs: Record<string, any> = {};
 const mockUnlinkSync = vi.fn();
+const mockCopyFileSync = vi.fn();
 vi.mock("fs", () => ({
   existsSync: (p: string) => mockFs.existsSync?.(p) ?? false,
   mkdirSync: vi.fn(),
   writeFileSync: vi.fn(),
   readFileSync: (p: string, enc?: string) => mockFs.readFileSync?.(p, enc) ?? "",
-  copyFileSync: vi.fn(),
+  copyFileSync: (...args: any[]) => mockCopyFileSync(...args),
+  readdirSync: () => ["existing"],
+  statSync: () => ({ isDirectory: () => true }),
   unlinkSync: (...args: any[]) => mockUnlinkSync(...args),
   unlink: vi.fn((_p: string, cb: Function) => cb()),
   createWriteStream: vi.fn(() => ({
@@ -106,6 +109,17 @@ describe("DockerManager", () => {
       // PATH passed to child includes docker plugin locations
       const env = mockExecFile.mock.calls[0][2].env;
       expect(env.PATH).toContain("/usr/local/bin");
+    });
+  });
+
+  describe("ensureDataDir() compose sync (Apple Silicon platform fix)", () => {
+    it("overwrites a stale compose file in userData with the bundled one", async () => {
+      // Stale compose exists in userData; bundled resource also exists.
+      mockFs.existsSync = () => true;
+      await dm.ensureDataDir();
+      expect(mockCopyFileSync).toHaveBeenCalled();
+      const [, dest] = mockCopyFileSync.mock.calls[0];
+      expect(dest).toContain("docker-compose.yml");
     });
   });
 

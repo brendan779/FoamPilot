@@ -154,12 +154,14 @@ export class DockerManager {
       }
     }
 
-    // Copy docker-compose.yml from extraResources if missing
-    if (!fs.existsSync(this.composeFile)) {
-      const resourceCompose = this.getResourceComposePath();
-      if (resourceCompose && fs.existsSync(resourceCompose)) {
-        fs.copyFileSync(resourceCompose, this.composeFile);
-      }
+    // Sync docker-compose.yml from extraResources on every launch. The
+    // compose file is app-managed (user settings live in .env), and only
+    // copying it when missing meant upgrades never delivered compose fixes
+    // (e.g. the linux/amd64 platform pin for Apple Silicon) to existing
+    // installs, which kept failing with the stale file.
+    const resourceCompose = this.getResourceComposePath();
+    if (resourceCompose && fs.existsSync(resourceCompose)) {
+      fs.copyFileSync(resourceCompose, this.composeFile);
     }
 
     // Seed templates from extraResources if the templates dir is empty
