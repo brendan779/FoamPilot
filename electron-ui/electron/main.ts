@@ -5,6 +5,7 @@ import { execFile } from "child_process";
 import { fileURLToPath } from "url";
 import { DockerManager } from "./docker-manager.ts";
 import { UpdateManager } from "./update-manager.ts";
+import { APP_REPO } from "./release-config.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,31 +35,70 @@ let mainWindow: BrowserWindow | null = null;
 let dockerManager: DockerManager;
 let updateManager: UpdateManager;
 
+// Settings live in the per-user app data folder
+// (~/Library/Application Support/FoamPilot on macOS). They used to sit next to
+// the app, which on macOS is inside the read-only, signed .app bundle and is
+// replaced on every update.
 function settingsJsonPath(): string {
+  return path.join(app.getPath("userData"), "settings.json");
+}
+
+function legacySettingsJsonPath(): string {
   return path.join(app.getAppPath(), "..", "settings.json");
 }
 
-// Load config from settings.json next to the executable (or project root in dev)
+/** Where simulation cases live on the host (mounted into the backend container). */
+function defaultCasesPath(): string {
+  return path.join(app.getPath("userData"), "foampilot", "cases");
+}
+
+/** Best guess at ParaView's location for this platform. */
+function defaultParaViewPath(): string {
+  if (process.platform === "darwin") {
+    for (const dir of ["/Applications", path.join(app.getPath("home"), "Applications")]) {
+      try {
+        const found = fs.readdirSync(dir).filter((f) => /^ParaView.*\.app$/i.test(f)).sort().pop();
+        if (found) return path.join(dir, found);
+      } catch { /* folder missing */ }
+    }
+    return "/Applications/ParaView.app";
+  }
+  if (process.platform === "win32") {
+    return "C:\\Program Files\\ParaView 6.0.1\\bin\\paraview.exe";
+  }
+  return "/usr/bin/paraview";
+}
+
+// Load config from settings.json in the user data folder
 function loadConfig(): {
   backendUrl: string; localCasesPath: string; paraViewPath: string;
   cores: number; dockerCpus: number; dockerMemory: number;
 } {
   const defaults = {
     backendUrl: "http://127.0.0.1:9000",
-    localCasesPath: path.join(path.dirname(app.getAppPath()), "..", "cases"),
-    paraViewPath: "C:\\Program Files\\ParaView 6.0.1\\bin\\paraview.exe",
+    localCasesPath: defaultCasesPath(),
+    paraViewPath: defaultParaViewPath(),
     cores: 4,
     dockerCpus: 4,
     dockerMemory: 8,
   };
 
   try {
-    const sp = settingsJsonPath();
+    let sp = settingsJsonPath();
+    if (!fs.existsSync(sp) && fs.existsSync(legacySettingsJsonPath())) {
+      sp = legacySettingsJsonPath();
+    }
     if (fs.existsSync(sp)) {
       const data = JSON.parse(fs.readFileSync(sp, "utf-8"));
       // Fix legacy localhost URLs (IPv6 breaks Docker on Windows)
       if (data.backendUrl?.includes("localhost")) {
         data.backendUrl = data.backendUrl.replace("localhost", "127.0.0.1");
+      }
+      // Older versions defaulted the cases folder to a path beside (or, on
+      // macOS, inside) the app, which is not where the backend keeps cases.
+      const oldDefaultCases = path.join(path.dirname(app.getAppPath()), "..", "cases");
+      if (data.localCasesPath === oldDefaultCases || /\.app[\\/]/.test(data.localCasesPath ?? "")) {
+        delete data.localCasesPath;
       }
       return { ...defaults, ...data };
     }
@@ -73,8 +113,42 @@ function saveConfig(config: Record<string, unknown>): void {
   fs.writeFileSync(sp, JSON.stringify(config, null, 2), "utf-8");
 }
 
+function buildMenu(): void {
+  if (process.platform !== "darwin") {
+    Menu.setApplicationMenu(null);
+    return;
+  }
+  // macOS needs an application menu: without it Cmd+Q, Cmd+W and the
+  // Cmd+C / Cmd+V / Cmd+X / Cmd+A edit shortcuts stop working in every
+  // text field and the dictionary editor.
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { role: "appMenu" },
+    { role: "editMenu" },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" },
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
+    { role: "windowMenu" },
+    {
+      role: "help",
+      submenu: [
+        { label: "FoamPilot on GitHub", click: () => shell.openExternal(`https://github.com/${APP_REPO}`) },
+      ],
+    },
+  ]));
+}
+
 function createWindow() {
-  Menu.setApplicationMenu(null);
+  buildMenu();
 
   // Load icon as nativeImage — more reliable for Windows taskbar than path string
   const icon = nativeImage.createFromPath(appIcon);
@@ -94,8 +168,19 @@ function createWindow() {
     },
   });
 
-  // Explicitly set icon after creation (Windows sometimes ignores the constructor option)
-  mainWindow.setIcon(icon);
+  // Explicitly set icon after creation (Windows sometimes ignores the constructor
+  // option). setIcon does not exist on macOS, where the bundle icon is used.
+  if (process.platform !== "darwin") {
+    mainWindow.setIcon(icon);
+  } else if (!app.isPackaged && app.dock) {
+    app.dock.setIcon(icon);
+  }
+
+  // Links that open a new window (release notes, docs) go to the default browser.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
 
   if (process.env.VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
@@ -145,7 +230,12 @@ ipcMain.handle("open-paraview", async (_, casePath: string) => {
   }
 
   try {
-    execFile(config.paraViewPath, [foamFile]);
+    if (process.platform === "darwin" && config.paraViewPath.endsWith(".app")) {
+      // A macOS .app is a folder, not an executable: launch it through `open`.
+      execFile("open", ["-a", config.paraViewPath, foamFile]);
+    } else {
+      execFile(config.paraViewPath, [foamFile]);
+    }
     return { ok: true };
   } catch (e: any) {
     return { ok: false, error: e.message };

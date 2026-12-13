@@ -161,17 +161,13 @@ describe("GeometryStep", () => {
     expect(screen.getByText("SETUP VERIFICATION")).toBeInTheDocument();
   });
 
-  it("shows (soon) suffix for templates without geometry", async () => {
+  it("lists every template as selectable (no coming-soon state)", async () => {
     render(<GeometryStep {...props()} />);
     await waitForLoaded();
-    expect(screen.getByText("(soon)")).toBeInTheDocument();
-  });
-
-  it("marks unavailable templates with aria-disabled", async () => {
-    render(<GeometryStep {...props()} />);
-    await waitForLoaded();
-    const disabled = screen.getByRole("option", { name: /coming soon/ });
-    expect(disabled).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByText("(soon)")).not.toBeInTheDocument();
+    for (const option of screen.getAllByRole("option")) {
+      expect(option).not.toHaveAttribute("aria-disabled");
+    }
   });
 
   // ── First-run auto-select ───────────────────────────────────────
@@ -203,14 +199,13 @@ describe("GeometryStep", () => {
     expect(screen.getByRole("heading", { name: "Motorbike (Tutorial)" })).toBeInTheDocument();
   });
 
-  it("ignores click on disabled templates", async () => {
+  it("selects a template without its own geometry on click", async () => {
     mockGetStatus.mockResolvedValue({ onboarding_completed: true });
     render(<GeometryStep {...props()} />);
     await waitForLoaded();
 
-    fireEvent.click(screen.getByRole("option", { name: /coming soon/ }));
-    // Still shows original auto-selected template
-    expect(screen.getByRole("heading", { name: "2D Airfoil" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: "Race Car" }));
+    expect(screen.getByRole("heading", { name: "Race Car" })).toBeInTheDocument();
   });
 
   // ── Detail pane ─────────────────────────────────────────────────
@@ -237,12 +232,12 @@ describe("GeometryStep", () => {
     expect(screen.getByRole("button", { name: /Create Case/ })).toBeInTheDocument();
   });
 
-  it("shows empty detail pane when no selectable template exists", async () => {
+  it("auto-selects the only template when the list has one", async () => {
     mockGetStatus.mockResolvedValue({ onboarding_completed: true });
-    mockFetch.mockResolvedValue([RACE_CAR]); // only unavailable
+    mockFetch.mockResolvedValue([RACE_CAR]);
     render(<GeometryStep {...props()} />);
     await waitForLoaded();
-    expect(screen.getByText("Select a template to see details")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Race Car" })).toBeInTheDocument();
   });
 
   // ── Create case ─────────────────────────────────────────────────
@@ -333,13 +328,13 @@ describe("GeometryStep", () => {
 
   // ── Keyboard ────────────────────────────────────────────────────
 
-  it("ArrowDown moves selection to next available item", async () => {
+  it("ArrowDown moves selection to the next item", async () => {
     mockGetStatus.mockResolvedValue({ onboarding_completed: true });
     render(<GeometryStep {...props()} />);
     await waitForLoaded();
-    // Auto-selected: 2D Airfoil. ArrowDown should skip Race Car (disabled) -> Tutorial Airfoil
+    // Auto-selected: 2D Airfoil. ArrowDown -> Race Car
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
-    expect(screen.getByRole("heading", { name: "2D Airfoil (Tutorial)" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Race Car" })).toBeInTheDocument();
   });
 
   it("ArrowUp wraps from first to last item", async () => {

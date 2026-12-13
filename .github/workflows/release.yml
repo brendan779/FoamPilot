@@ -1,9 +1,27 @@
-name: Build & Release
+name: Release
 
+# Builds installers and creates a DRAFT GitHub release. Nothing becomes public
+# until someone presses "Publish release" on the draft. Publishing creates the
+# tag, so this workflow deliberately does not run on tag pushes.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, semver without a "v" (e.g. 0.1.0 or 0.1.0-beta.1)'
+        required: true
+      platforms:
+        description: 'Installers to build'
+        required: true
+        type: choice
+        default: macos
+        options:
+          - macos
+          - all
+      backend_image:
+        description: 'Also build and push the backend image to GHCR (public once the package is made public)'
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -11,141 +29,146 @@ permissions:
 
 env:
   NODE_VERSION: '22'
-  REGISTRY: ghcr.io
-  IMAGE_NAME: olaafrossi/foampilot
+  IMAGE: ghcr.io/${{ github.repository_owner }}/foampilot
 
 jobs:
-  # ── Electron Build (matrix: Windows, macOS, Linux) ──────────────────
-  electron:
-    strategy:
-      matrix:
-        include:
-          - os: windows-latest
-            artifact: windows
-          - os: macos-latest
-            artifact: macos
-          - os: ubuntu-latest
-            artifact: linux
-    runs-on: ${{ matrix.os }}
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check version is valid semver
+        run: |
+          v='${{ inputs.version }}'
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$v' is not a valid version. Use MAJOR.MINOR.PATCH, e.g. 0.1.0"
+            exit 1
+          fi
 
+  test:
+    needs: validate
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: electron-ui/package-lock.json
+      - working-directory: electron-ui
+        run: npm ci && npm run typecheck && npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - working-directory: backend
+        run: pip install -r requirements.txt pytest httpx && python -m pytest -q
 
-      - name: Install dependencies
-        working-directory: electron-ui
-        run: npm ci
-
-      - name: Stamp version from tag into package.json
-        if: github.ref_type == 'tag'
+  electron:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            artifact: macos
+            flag: --mac
+          - os: windows-latest
+            artifact: windows
+            flag: --win
+          - os: ubuntu-latest
+            artifact: linux
+            flag: --linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Skip platforms that were not requested
+        id: filter
+        shell: bash
+        run: |
+          if [[ "${{ inputs.platforms }}" == "all" || "${{ matrix.artifact }}" == "macos" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.filter.outputs.run == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.filter.outputs.run == 'true'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: electron-ui/package-lock.json
+      - name: Build installers
+        if: steps.filter.outputs.run == 'true'
         working-directory: electron-ui
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          npm version "$VERSION" --no-git-tag-version --allow-same-version
-
-      - name: Build Electron app
+          npm ci
+          npm version "${{ inputs.version }}" --no-git-tag-version --allow-same-version
+          npm run build:electron -- ${{ matrix.flag }}
+      - name: Verify macOS app signatures and architectures
+        if: steps.filter.outputs.run == 'true' && matrix.artifact == 'macos'
         working-directory: electron-ui
-        run: npm run build:electron
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        run: |
+          for app in dist-electron/mac*/FoamPilot.app; do
+            echo "── $app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            lipo -archs "$app/Contents/MacOS/FoamPilot"
+          done
+      - uses: actions/upload-artifact@v4
+        if: steps.filter.outputs.run == 'true'
         with:
           name: electron-${{ matrix.artifact }}
           path: |
-            electron-ui/dist-electron/*.exe
             electron-ui/dist-electron/*.dmg
+            electron-ui/dist-electron/*.zip
+            electron-ui/dist-electron/*.exe
             electron-ui/dist-electron/*.AppImage
+            electron-ui/dist-electron/*.blockmap
             electron-ui/dist-electron/latest*.yml
-          if-no-files-found: warn
+          if-no-files-found: error
 
-  # ── Docker Build & Push to GHCR ─────────────────────────────────────
-  docker:
+  backend-image:
+    needs: test
+    if: inputs.backend_image
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
-
-      - name: Extract version from tag
-        id: version
-        shell: bash
-        run: |
-          if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            VERSION="${{ github.ref_name }}"
-            VERSION="${VERSION#v}"
-          else
-            VERSION="0.0.1-dev"
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Building version: $VERSION"
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v6
         with:
           context: .
           file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+            ${{ env.IMAGE }}:${{ inputs.version }}
+            ${{ env.IMAGE }}:latest
           labels: |
-            org.opencontainers.image.version=${{ steps.version.outputs.version }}
-            org.opencontainers.image.source=https://github.com/olaafrossi/FoamPilot
-            org.opencontainers.image.description=FoamPilot OpenFOAM backend
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # ── Create GitHub Release (tag pushes only) ──────────────────────────
-  release:
-    needs: [electron]
+  draft-release:
+    needs: electron
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
-
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Download all Electron artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           pattern: electron-*
-          path: ./all-artifacts
-
-      - name: Merge release files
-        shell: bash
-        run: |
-          mkdir -p ./releases
-          for dir in ./all-artifacts/electron-*/; do
-            [ -d "$dir" ] || continue
-            for file in "$dir"*; do
-              [ -f "$file" ] || continue
-              base=$(basename "$file")
-              cp "$file" "./releases/${base}"
-            done
-          done
-          ls -la ./releases/
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+          path: ./artifacts
+          merge-multiple: true
+      - run: ls -lh ./artifacts
+      - uses: softprops/action-gh-release@v2
         with:
-          files: ./releases/*
+          tag_name: v${{ inputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: FoamPilot ${{ inputs.version }}
+          draft: true
+          prerelease: ${{ contains(inputs.version, '-') }}
           generate_release_notes: true
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: ./artifacts/*

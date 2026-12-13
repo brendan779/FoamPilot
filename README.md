@@ -22,7 +22,7 @@
 
 <p align="center">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-F59E0B?style=flat-square" />
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-18181B?style=flat-square" />
+  <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-18181B?style=flat-square" />
   <img alt="OpenFOAM" src="https://img.shields.io/badge/OpenFOAM-v2512-22C55E?style=flat-square" />
   <img alt="Electron" src="https://img.shields.io/badge/Electron-41-47848F?style=flat-square" />
   <img alt="React" src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square" />
@@ -39,13 +39,24 @@ No compiling OpenFOAM from source. No Linux partition. No SaaS subscription. Foa
 
 ### Download
 
-| Platform | Installer | Size |
-|---|---|---|
-| **Windows** | [`FoamPilot-Setup.exe`](https://github.com/olaafrossi/FoamPilot/releases/latest) | ~90 MB |
-| **macOS** | [`FoamPilot.dmg`](https://github.com/olaafrossi/FoamPilot/releases/latest) | ~90 MB |
-| **Linux** | [`FoamPilot.AppImage`](https://github.com/olaafrossi/FoamPilot/releases/latest) | ~90 MB |
+macOS is the primary platform. Grab the installer from the [latest release](https://github.com/brendan779/FoamPilot/releases/latest):
 
-> **Windows users:** FoamPilot auto-installs WSL2 and Docker Desktop for you — no manual setup required. macOS and Linux users need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (free for personal use, education, and small business).
+| Platform | Installer |
+|---|---|
+| **macOS, Apple Silicon (M1 and later)** | `FoamPilot-<version>-arm64.dmg` |
+| **macOS, Intel** | `FoamPilot-<version>-x64.dmg` |
+| Windows | `FoamPilot-Setup-<version>.exe` (when built) |
+| Linux | `FoamPilot-<version>.AppImage` (when built) |
+
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (free for personal use, education and small business). [OrbStack](https://orbstack.dev) or Colima work too, as long as the `docker` command does. On Windows, FoamPilot installs WSL2 and Docker Desktop for you.
+
+#### First launch on macOS
+
+FoamPilot is not notarised by Apple yet, so macOS asks before opening it the first time:
+
+1. Open the DMG and drag **FoamPilot** to **Applications**.
+2. Open FoamPilot. When macOS says it can't check the app, open **System Settings → Privacy & Security** and click **Open Anyway** (or right-click the app in Finder and choose **Open**).
+3. On Apple Silicon, turn on **Docker Desktop → Settings → General → "Use Rosetta for x86_64/amd64 emulation"**. The OpenFOAM backend image is built for Intel (amd64) today, and Rosetta runs it far faster than the default emulator.
 
 ### What happens when you launch
 
@@ -101,7 +112,7 @@ The **Setup screen** walks you through each step with live progress. On Windows,
 
 Both the desktop app and the backend container update independently:
 
-- **App updates** — delivered via GitHub Releases through `electron-updater`. Downloads in the background, installs on next restart.
+- **App updates** — Windows and Linux update in place through `electron-updater`. On macOS, Settings → Check for updates tells you when a new version is out and opens the download page (in-place updates on macOS need an Apple Developer ID signature).
 - **Container updates** — FoamPilot checks GitHub Releases for newer container image tags on GHCR and offers a one-click upgrade from the Settings page. No manual `docker pull` needed.
 
 ### Why not a SaaS?
@@ -555,7 +566,7 @@ Please read [`DESIGN.md`](DESIGN.md) before making UI changes to stay consistent
 
 ## License
 
-[MIT](LICENSE) &copy; 2026 Olaaf Rossi
+[MIT](LICENSE) &copy; 2026 Olaaf Rossi. This fork (macOS-first builds) is maintained by [brendan779](https://github.com/brendan779/FoamPilot) and builds on [olaafrossi/FoamPilot](https://github.com/olaafrossi/FoamPilot).
 
 ---
 

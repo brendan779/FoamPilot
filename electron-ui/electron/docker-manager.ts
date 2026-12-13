@@ -9,6 +9,7 @@ import { fileURLToPath } from "url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 import { app } from "electron";
+import { BACKEND_IMAGE, BACKEND_PLATFORM } from "./release-config.ts";
 
 export interface DockerStatus {
   installed: boolean;
@@ -188,7 +189,9 @@ export class DockerManager {
     const memGB = config.dockerMemory ?? 8;
 
     const lines = [
+      `FOAMPILOT_IMAGE=${BACKEND_IMAGE}`,
       `FOAMPILOT_VERSION=${version}`,
+      `FOAMPILOT_PLATFORM=${this.backendPlatform()}`,
       `FOAMPILOT_PORT=9000`,
       `FOAMPILOT_CASES=${casesPath}`,
       `FOAMPILOT_TEMPLATES=${templatesPath}`,
@@ -197,6 +200,12 @@ export class DockerManager {
       `DOCKER_MEMORY=${memGB}g`,
     ];
     fs.writeFileSync(this.envFile, lines.join("\n") + "\n", "utf-8");
+  }
+
+  /** Docker platform for the backend: the pinned one, or the host's own. */
+  backendPlatform(): string {
+    if (BACKEND_PLATFORM) return BACKEND_PLATFORM;
+    return process.arch === "arm64" ? "linux/arm64" : "linux/amd64";
   }
 
   /** Pull the container image (streams stdout lines via callback). */
@@ -707,10 +716,14 @@ export class DockerManager {
   /** Start Docker Desktop and wait for the daemon to respond. */
   async startDockerDesktop(): Promise<{ ok: boolean; error?: string }> {
     if (process.platform === "darwin") {
-      if (!fs.existsSync("/Applications/Docker.app")) {
-        return { ok: false, error: "Docker Desktop not found in /Applications." };
+      // `open -a Docker` finds Docker Desktop wherever LaunchServices knows it
+      // (/Applications, ~/Applications, a Homebrew cask), not only /Applications.
+      const opened = await new Promise<boolean>((resolve) => {
+        execFile("open", ["-a", "Docker"], (err) => resolve(!err));
+      });
+      if (!opened) {
+        return { ok: false, error: "Docker Desktop was not found. Install it from docker.com, or start your own Docker engine (OrbStack, Colima) and retry." };
       }
-      spawn("open", ["-a", "Docker"], { detached: true, stdio: "ignore" }).unref();
       return this.waitForDaemon();
     }
     if (process.platform === "linux") {

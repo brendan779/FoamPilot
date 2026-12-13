@@ -316,6 +316,17 @@ describe("DockerManager", () => {
       expect(content).toContain("DOCKER_CPUS=4");
       expect(content).toContain("DOCKER_MEMORY=8g");
     });
+
+    it("should write the backend image and platform for docker compose", async () => {
+      const { writeFileSync } = await import("fs");
+      const { BACKEND_IMAGE } = await import("../release-config");
+
+      await dm.writeEnvFile({ cores: 4 } as any);
+
+      const content = (writeFileSync as any).mock.calls[0][1] as string;
+      expect(content).toContain(`FOAMPILOT_IMAGE=${BACKEND_IMAGE}`);
+      expect(content).toMatch(/^FOAMPILOT_PLATFORM=linux\/(amd64|arm64)$/m);
+    });
   });
 
   describe("getSystemResources()", () => {
@@ -357,7 +368,8 @@ describe("DockerManager", () => {
       expect(result.installed).toBe(true);
     });
 
-    it("should return not installed when wsl --status fails", async () => {
+    // checkWsl() short-circuits to "installed" off Windows, so this only runs there.
+    it.skipIf(process.platform !== "win32")("should return not installed when wsl --status fails", async () => {
       mockExecFile.mockImplementation((_cmd: string, _args: string[], _opts: any, cb: Function) => {
         const err = new Error("not found") as any;
         err.code = "ENOENT";
@@ -392,7 +404,7 @@ describe("DockerManager", () => {
   });
 
   describe("checkWindowsBuild()", () => {
-    it("should report supported for current Windows build", () => {
+    it.skipIf(process.platform !== "win32")("should report supported for current Windows build", () => {
       // os.release() returns the real OS release — just verify the function works
       const result = dm.checkWindowsBuild();
       expect(typeof result.supported).toBe("boolean");
