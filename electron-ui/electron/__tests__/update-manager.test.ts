@@ -25,7 +25,8 @@ vi.mock("fs", () => ({
   copyFileSync: vi.fn(),
 }));
 
-import { UpdateManager } from "../update-manager";
+import { UpdateManager, compareVersions, canAutoInstall } from "../update-manager";
+import { APP_REPO, BACKEND_RELEASES_REPO } from "../release-config";
 import { DockerManager } from "../docker-manager";
 
 describe("UpdateManager", () => {
@@ -286,6 +287,65 @@ describe("UpdateManager", () => {
 
       const result = await um.checkForContainerUpdate();
       expect(result!.available).toBe(false);
+      vi.unstubAllGlobals();
+    });
+  });
+
+  describe("compareVersions()", () => {
+    it("orders plain versions numerically", () => {
+      expect(compareVersions("0.1.0", "0.0.2")).toBeGreaterThan(0);
+      expect(compareVersions("0.0.10", "0.0.9")).toBeGreaterThan(0);
+      expect(compareVersions("v1.2.3", "1.2.3")).toBe(0);
+    });
+
+    it("sorts a pre-release before its release", () => {
+      expect(compareVersions("0.0.1-test", "0.0.1")).toBeLessThan(0);
+      expect(compareVersions("0.1.0", "0.1.0-beta.1")).toBeGreaterThan(0);
+      expect(compareVersions("0.0.2", "0.0.1-test")).toBeGreaterThan(0);
+    });
+  });
+
+  describe("canAutoInstall()", () => {
+    it("allows in-place updates on Windows and Linux", () => {
+      expect(canAutoInstall("win32")).toBe(true);
+      expect(canAutoInstall("linux")).toBe(true);
+    });
+
+    it("does not install in place on macOS without a Developer ID build", () => {
+      delete process.env.FOAMPILOT_MAC_SIGNED;
+      expect(canAutoInstall("darwin")).toBe(false);
+    });
+  });
+
+  describe("release sources", () => {
+    it("checks app updates against the app repo and containers against the image repo", async () => {
+      vi.spyOn(dm, "getStoredVersion").mockReturnValue("0.0.1");
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ tag_name: "v0.1.0", html_url: "" }),
+      });
+      vi.stubGlobal("fetch", mockFetch);
+
+      await um.checkForAppUpdate();
+      await um.checkForContainerUpdate();
+
+      const urls = mockFetch.mock.calls.map((c) => c[0] as string);
+      expect(urls).toContain(`https://api.github.com/repos/${APP_REPO}/releases/latest`);
+      expect(urls).toContain(`https://api.github.com/repos/${BACKEND_RELEASES_REPO}/releases/latest`);
+
+      vi.unstubAllGlobals();
+    });
+
+    it("does not offer a container update when tracking latest", async () => {
+      vi.spyOn(dm, "getStoredVersion").mockReturnValue("latest");
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ tag_name: "v9.9.9", html_url: "" }),
+      }));
+
+      const result = await um.checkForContainerUpdate();
+      expect(result!.available).toBe(false);
+
       vi.unstubAllGlobals();
     });
   });

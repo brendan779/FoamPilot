@@ -1,6 +1,12 @@
 import { EventEmitter } from "events";
 import { app } from "electron";
 import type { DockerManager } from "./docker-manager.ts";
+import {
+  APP_REPO,
+  BACKEND_RELEASES_REPO,
+  releasesApiUrl,
+  releasesPageUrl,
+} from "./release-config.ts";
 
 export interface ContainerUpdateInfo {
   available: boolean;
@@ -20,6 +26,45 @@ interface GitHubRelease {
   html_url: string;
 }
 
+/**
+ * Whether electron-updater can install updates in place on this platform.
+ *
+ * On macOS, Squirrel.Mac only installs an update whose code signature it can
+ * validate against a Developer ID. FoamPilot's macOS builds are ad-hoc signed
+ * (no Apple Developer account), so in-place updates would download and then
+ * fail. There we only check GitHub and offer the download page instead.
+ * Set FOAMPILOT_MAC_SIGNED=1 once builds are Developer ID signed.
+ */
+export function canAutoInstall(platform: NodeJS.Platform = process.platform): boolean {
+  if (platform !== "darwin") return true;
+  return process.env.FOAMPILOT_MAC_SIGNED === "1";
+}
+
+/**
+ * Compare two version strings (semver-ish, optional leading "v").
+ * Returns >0 if a > b, 0 if equal, <0 if a < b.
+ * A pre-release ("1.0.0-test") sorts before its release ("1.0.0").
+ */
+export function compareVersions(a: string, b: string): number {
+  const parse = (v: string) => {
+    const s = v.replace(/^v/, "");
+    const dash = s.indexOf("-");
+    const core = dash === -1 ? s : s.slice(0, dash);
+    const pre = dash === -1 ? "" : s.slice(dash + 1);
+    return { nums: core.split(".").map((n) => parseInt(n, 10) || 0), pre };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < Math.max(pa.nums.length, pb.nums.length); i++) {
+    const diff = (pa.nums[i] ?? 0) - (pb.nums[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  if (pa.pre === pb.pre) return 0;
+  if (!pa.pre) return 1;
+  if (!pb.pre) return -1;
+  return pa.pre < pb.pre ? -1 : 1;
+}
+
 export class UpdateManager extends EventEmitter {
   private dockerManager: DockerManager;
 
@@ -28,138 +73,92 @@ export class UpdateManager extends EventEmitter {
     this.dockerManager = dockerManager;
   }
 
-  /** Fetch the latest release from GitHub. Shared by container and app update checks. */
-  private async fetchLatestRelease(): Promise<GitHubRelease | null> {
+  /** Fetch the latest published release of a GitHub repo. */
+  private async fetchLatestRelease(repo: string): Promise<GitHubRelease | null> {
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10000);
-
-      const res = await fetch(
-        "https://api.github.com/repos/olaafrossi/FoamPilot/releases/latest",
-        {
-          signal: controller.signal,
-          headers: { Accept: "application/vnd.github.v3+json" },
-        },
-      );
+      const res = await fetch(releasesApiUrl(repo), {
+        signal: controller.signal,
+        headers: { Accept: "application/vnd.github.v3+json" },
+      });
       clearTimeout(timeout);
-
       if (!res.ok) return null;
 
       const data = await res.json();
       const tagName = data.tag_name as string | undefined;
       if (!tagName) return null;
-
-      return { tag_name: tagName, html_url: data.html_url ?? "" };
+      return { tag_name: tagName, html_url: data.html_url || releasesPageUrl(repo) };
     } catch {
       return null;
     }
   }
 
-  /** Check for Electron app updates using electron-updater. Only runs when packaged. */
+  /** Background app update on launch. Only when packaged and installable in place. */
   checkForElectronUpdate(): void {
-    if (!app.isPackaged) return;
+    if (!app.isPackaged || !canAutoInstall()) return;
 
     try {
-      // Dynamic import so it doesn't fail in dev
       const { autoUpdater } = require("electron-updater");
       autoUpdater.autoDownload = true;
       autoUpdater.autoInstallOnAppQuit = true;
-
-      autoUpdater.on("update-available", (info: any) => {
-        this.emit("electron-update-available", info);
-      });
-
-      autoUpdater.on("update-downloaded", (info: any) => {
-        this.emit("electron-update-downloaded", info);
-      });
-
+      autoUpdater.on("update-available", (info: any) => this.emit("electron-update-available", info));
+      autoUpdater.on("update-downloaded", (info: any) => this.emit("electron-update-downloaded", info));
       autoUpdater.checkForUpdatesAndNotify();
     } catch {
-      // electron-updater not available (dev mode)
+      // electron-updater not available
     }
   }
 
-  /** Check for app updates with feedback. Works in both packaged and dev mode. */
+  /** App update check with feedback, for the Settings page. */
   async checkForAppUpdate(): Promise<AppUpdateInfo | null> {
     const current = app.getVersion();
 
-    if (app.isPackaged) {
-      // Packaged: try electron-updater for real update + install capability
+    if (app.isPackaged && canAutoInstall()) {
       try {
         const { autoUpdater } = require("electron-updater");
         const result = await autoUpdater.checkForUpdates();
         if (result?.updateInfo) {
           const latest = result.updateInfo.version;
-          const isNewer = this.compareVersions(latest, current) > 0;
-          return {
-            available: isNewer,
-            current,
-            latest,
-          };
+          return { available: compareVersions(latest, current) > 0, current, latest };
         }
         return { available: false, current, latest: current };
       } catch {
-        // Fall through to GitHub API check
+        // Fall through to the GitHub API check
       }
     }
 
-    // Dev mode or packaged fallback: check GitHub API directly
-    const release = await this.fetchLatestRelease();
+    const release = await this.fetchLatestRelease(APP_REPO);
     if (!release) return null;
-
     const latest = release.tag_name.replace(/^v/, "");
-    const isNewer = this.compareVersions(latest, current) > 0;
-
     return {
-      available: isNewer,
+      available: compareVersions(latest, current) > 0,
       current,
       latest,
       downloadUrl: release.html_url,
     };
   }
 
-  /** Check GitHub Releases for a newer container image. */
+  /** Check the backend image's releases for a newer container tag. */
   async checkForContainerUpdate(): Promise<ContainerUpdateInfo | null> {
-    const release = await this.fetchLatestRelease();
+    const release = await this.fetchLatestRelease(BACKEND_RELEASES_REPO);
     if (!release) return null;
 
-    const latestTag = release.tag_name.replace(/^v/, "");
+    const latest = release.tag_name.replace(/^v/, "");
+    if (!latest) return null;
     const current = this.dockerManager.getStoredVersion() || "0.0.0";
+    // "latest" means the user already tracks the newest image.
+    const available = current !== "latest" && compareVersions(latest, current) > 0;
 
-    if (!latestTag) return null;
-
-    const isNewer = this.compareVersions(latestTag, current) > 0;
-    const info: ContainerUpdateInfo = {
-      available: isNewer,
-      current,
-      latest: latestTag,
-    };
-
-    if (isNewer) {
-      this.emit("container-update-available", info);
-    }
-
+    const info: ContainerUpdateInfo = { available, current, latest };
+    if (available) this.emit("container-update-available", info);
     return info;
   }
 
   /** Apply a container update: update .env, pull, recreate. */
   async applyContainerUpdate(tag: string, onProgress?: (line: string) => void): Promise<void> {
-    // Pull new image
     await this.dockerManager.pull(tag, onProgress);
-    // Recreate container with new image
     await this.dockerManager.down();
     await this.dockerManager.up();
-  }
-
-  /** Simple semver comparison. Returns >0 if a > b, 0 if equal, <0 if a < b. */
-  private compareVersions(a: string, b: string): number {
-    const pa = a.split(".").map(Number);
-    const pb = b.split(".").map(Number);
-    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-      const na = pa[i] ?? 0;
-      const nb = pb[i] ?? 0;
-      if (na !== nb) return na - nb;
-    }
-    return 0;
   }
 }

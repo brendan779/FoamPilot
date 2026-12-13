@@ -27,10 +27,6 @@ interface StepProps {
   setGeometryClass: (c: string | null) => void;
 }
 
-function isAvailable(_t: Template): boolean {
-  return true;
-}
-
 function deriveVelocity(t: Template): number {
   const physics = (t as any).physics;
   if (physics?.magUInf) return physics.magUInf;
@@ -164,10 +160,10 @@ export default function GeometryStep({
         if (caseName && templateName) {
           setSelectedPath(templateName);
         } else if (!status.onboarding_completed) {
-          const firstTutorial = tpls.find((t) => t.category === "verification" && isAvailable(t));
+          const firstTutorial = tpls.find((t) => t.category === "verification");
           if (firstTutorial) setSelectedPath(firstTutorial.path);
         } else {
-          const firstSim = tpls.find((t) => t.category !== "verification" && isAvailable(t));
+          const firstSim = tpls.find((t) => t.category !== "verification");
           if (firstSim) setSelectedPath(firstSim.path);
         }
       })
@@ -188,7 +184,6 @@ export default function GeometryStep({
   const caseAlreadyCreated = caseName !== null && templateName === selectedPath;
 
   const handleSelect = useCallback((t: Template) => {
-    if (!isAvailable(t)) return;
     setSelectedPath(t.path);
     setCreateError(null);
     setPendingFile(null);
@@ -284,7 +279,7 @@ export default function GeometryStep({
   }, [caseName, uploadInfo?.filename, refreshGeometries]);
 
   // Keyboard navigation
-  const selectableItems = [...simulations, ...verification].filter(isAvailable);
+  const selectableItems = [...simulations, ...verification];
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -379,7 +374,6 @@ export default function GeometryStep({
                 key={t.path}
                 template={t}
                 selected={t.path === selectedPath}
-                available={isAvailable(t)}
                 tutorialCompleted={false}
                 onClick={() => handleSelect(t)}
               />
@@ -393,8 +387,7 @@ export default function GeometryStep({
                     key={t.path}
                     template={t}
                     selected={t.path === selectedPath}
-                    available={isAvailable(t)}
-                    tutorialCompleted={!!tutorialStatus[t.path.split("/").pop() ?? t.path]}
+                        tutorialCompleted={!!tutorialStatus[t.path.split("/").pop() ?? t.path]}
                     onClick={() => handleSelect(t)}
                   />
                 ))}
@@ -1284,13 +1277,11 @@ function GroupHeader({ label }: { label: string }) {
 function ListItem({
   template,
   selected,
-  available,
   tutorialCompleted,
   onClick,
 }: {
   template: Template;
   selected: boolean;
-  available: boolean;
   tutorialCompleted: boolean;
   onClick: () => void;
 }) {
@@ -1300,15 +1291,12 @@ function ListItem({
     <div
       role="option"
       aria-selected={selected}
-      aria-disabled={!available}
       aria-label={
-        !available
-          ? `${template.name} (coming soon)`
-          : isVerification
-            ? `${template.name} (${tutorialCompleted ? "completed" : "not yet run"})`
-            : template.name
+        isVerification
+          ? `${template.name} (${tutorialCompleted ? "completed" : "not yet run"})`
+          : template.name
       }
-      onClick={available ? onClick : undefined}
+      onClick={onClick}
       style={{
         display: "flex",
         alignItems: "center",
@@ -1316,14 +1304,14 @@ function ListItem({
         height: 32,
         padding: "0 12px",
         fontSize: 13,
-        cursor: available ? "pointer" : "default",
-        color: available ? "var(--fg)" : "var(--fg-disabled)",
+        cursor: "pointer",
+        color: "var(--fg)",
         background: selected ? "var(--bg-selection)" : "transparent",
         borderLeft: selected ? "2px solid var(--accent)" : "2px solid transparent",
         transition: "background 100ms ease",
       }}
       onMouseEnter={(e) => {
-        if (available && !selected) e.currentTarget.style.background = "var(--bg-hover)";
+        if (!selected) e.currentTarget.style.background = "var(--bg-hover)";
       }}
       onMouseLeave={(e) => {
         if (!selected) e.currentTarget.style.background = "transparent";
@@ -1337,9 +1325,6 @@ function ListItem({
       <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
         {template.name}
       </span>
-      {!available && (
-        <span style={{ fontSize: 11, color: "var(--fg-disabled)" }}>(soon)</span>
-      )}
     </div>
   );
 }

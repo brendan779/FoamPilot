@@ -13,6 +13,8 @@ services:
       FOAM_RUN: /home/openfoam/run
       FOAM_TEMPLATES: /home/openfoam/templates
       FOAM_CORES: ${FOAM_CORES:-10}
+      # Hot-reload the backend when files under ../backend change (dev only)
+      FOAMPILOT_DEV: "1"
     deploy:
       resources:
         limits:

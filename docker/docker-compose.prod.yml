@@ -1,12 +1,14 @@
+# App-managed compose file. FoamPilot copies this into its data folder on every
+# launch; user settings live in the .env file next to it (written by the app).
 services:
   foampilot:
-    image: ghcr.io/olaafrossi/foampilot:${FOAMPILOT_VERSION:-latest}
-    # Backend image is published for linux/amd64 only. Pinning the platform
-    # lets Apple Silicon Macs pull it and run it under Rosetta/QEMU emulation
-    # instead of failing with "no matching manifest for linux/arm64".
-    platform: linux/amd64
+    image: ${FOAMPILOT_IMAGE:-ghcr.io/olaafrossi/foampilot}:${FOAMPILOT_VERSION:-latest}
+    # The app writes FOAMPILOT_PLATFORM. While the backend image is
+    # linux/amd64-only, Apple Silicon Macs run it under emulation instead of
+    # failing with "no matching manifest for linux/arm64".
+    platform: ${FOAMPILOT_PLATFORM:-linux/amd64}
     ports:
-      - "${FOAMPILOT_PORT:-9000}:8000"
+      - "127.0.0.1:${FOAMPILOT_PORT:-9000}:8000"
     volumes:
       - ${FOAMPILOT_CASES}:/home/openfoam/run
       - ${FOAMPILOT_TEMPLATES}:/home/openfoam/user-templates

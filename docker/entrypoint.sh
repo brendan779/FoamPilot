@@ -58,4 +58,10 @@ echo "FOAM_RUN=$FOAM_RUN"
 
 # ── Launch backend ───────────────────────────────────────────────────
 cd /app
-exec uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+if [ "${FOAMPILOT_DEV:-0}" = "1" ]; then
+    # Dev compose mounts ../backend into /app, so reload on change.
+    exec uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+fi
+# Packaged app: no file watcher. It costs CPU for nothing, and a lot more
+# when the image runs under emulation on Apple Silicon.
+exec uvicorn main:app --host 0.0.0.0 --port 8000

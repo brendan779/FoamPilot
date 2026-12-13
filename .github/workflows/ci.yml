@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Frontend + Electron main process ────────────────────────────────
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: electron-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: electron-ui/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  # ── Backend ─────────────────────────────────────────────────────────
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r requirements.txt pytest httpx
+      - run: python -m pytest -q
+
+  # ── macOS app build (unsigned smoke test, both architectures) ───────
+  macos-build:
+    runs-on: macos-14
+    needs: [frontend]
+    defaults:
+      run:
+        working-directory: electron-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: electron-ui/package-lock.json
+      - run: npm ci
+      - run: npm run dist:mac
+      - name: Check the app bundles are signed (ad-hoc) and launchable
+        run: |
+          for app in dist-electron/mac*/FoamPilot.app; do
+            echo "── $app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            lipo -archs "$app/Contents/MacOS/FoamPilot"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foampilot-macos-ci
+          path: |
+            electron-ui/dist-electron/*.dmg
+            electron-ui/dist-electron/*.zip
+          retention-days: 7
+
+  # ── Backend image: build for both architectures (no push) ───────────
+  # Proves whether a native Apple Silicon (linux/arm64) backend builds.
+  backend-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: ${{ matrix.platform }}
+          push: false
+          load: true
+          tags: foampilot-backend:ci
+          cache-from: type=gha,scope=${{ matrix.platform }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
+      - name: Smoke test the backend starts and answers /health
+        run: |
+          docker run -d --name fp -p 9000:8000 foampilot-backend:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:9000/health; then echo; exit 0; fi
+            sleep 2
+          done
+          docker logs fp
+          exit 1

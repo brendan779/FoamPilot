@@ -1,73 +1,46 @@
 # FoamPilot
 
-Aerodynamics made simple — guided OpenFOAM simulations.
+Aerodynamics made simple: a desktop app that wraps OpenFOAM in a guided wizard.
+macOS is the first-class release target; Windows and Linux builds still work.
 
-## Architecture
+## Layout
 
-- **Frontend:** Electron + React (TypeScript) in `electron-ui/`
-- **Backend:** FastAPI (Python) in `backend/`
-- **Infrastructure:** Docker + Docker Compose in `docker/`
+- `electron-ui/` Electron + React + TypeScript desktop app
+  - `electron/main.ts` main process (windows, menus, IPC, settings)
+  - `electron/docker-manager.ts` finds Docker, writes `.env`, runs `docker compose`
+  - `electron/update-manager.ts` app and backend-container update checks
+  - `electron/release-config.ts` the one place that names GitHub repos and the backend image
+  - `src/` renderer (pages, wizard steps, 3D viewers)
+- `backend/` FastAPI service that drives OpenFOAM (runs inside the container)
+- `docker/` backend image (`Dockerfile`), dev compose, and the app-managed `docker-compose.prod.yml`
+- `templates/` case templates baked into the image
 
-## gstack Skills
-
-gstack is installed in `.claude/skills/gstack`. Available slash commands:
-
-- `/plan-ceo-review` — CEO-level product review
-- `/plan-eng-review` — Engineering manager architecture review
-- `/plan-design-review` — Design review
-- `/review` — Code review
-- `/qa` — QA with real browser testing
-- `/ship` — Ship checklist
-- `/browse` — Browser-based testing and dogfooding
-- `/investigate` — Deep investigation of issues
-- `/retro` — Post-mortem retrospective
-
-Use `/browse` from gstack for all web browsing tasks.
-
-
-<!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:ca08a54f -->
-## Beads Issue Tracker
-
-This project uses **bd (beads)** for issue tracking. Run `bd prime` to see full workflow context and commands.
-
-### Quick Reference
+## Commands
 
 ```bash
-bd ready              # Find available work
-bd show <id>          # View issue details
-bd update <id> --claim  # Claim work
-bd close <id>         # Complete work
+cd electron-ui
+npm ci
+npm run typecheck      # renderer + main process
+npm test               # vitest
+npm run dev:electron   # run the app against a backend on 127.0.0.1:9000
+npm run dist:mac       # build the macOS DMG/ZIP (arm64 + x64), on a Mac
+
+cd backend
+pip install -r requirements.txt pytest httpx
+python -m pytest -q
+
+docker compose -f docker/docker-compose.yml up --build   # dev backend with hot reload
 ```
 
-### Rules
+## Releases
 
-- Use `bd` for ALL task tracking — do NOT use TodoWrite, TaskCreate, or markdown TODO lists
-- Run `bd prime` for detailed command reference and session close protocol
-- Use `bd remember` for persistent knowledge — do NOT use MEMORY.md files
+`.github/workflows/release.yml` is run by hand (Actions → Release → Run workflow).
+It always creates a **draft** GitHub release; publishing the draft is a deliberate
+manual step. macOS builds are ad-hoc signed (no Apple Developer ID), so macOS
+users update by downloading the new DMG; in-place auto-update is used on Windows/Linux.
 
-## Session Completion
+## Conventions
 
-**When ending a work session**, you MUST complete ALL steps below. Work is NOT complete until `git push` succeeds.
-
-**MANDATORY WORKFLOW:**
-
-1. **File issues for remaining work** - Create issues for anything that needs follow-up
-2. **Run quality gates** (if code changed) - Tests, linters, builds
-3. **Update issue status** - Close finished work, update in-progress items
-4. **PUSH TO REMOTE** - This is MANDATORY:
-   ```bash
-   git pull --rebase
-   bd dolt push
-   git push
-   git status  # MUST show "up to date with origin"
-   ```
-5. **Clean up** - Clear stashes, prune remote branches
-6. **Verify** - All changes committed AND pushed
-7. **Hand off** - Provide context for next session
-
-**CRITICAL RULES:**
-- Work is NOT complete until `git push` succeeds
-- NEVER stop before pushing - that leaves work stranded locally
-- NEVER say "ready to push when you are" - YOU must push
-- If push fails, resolve and retry until it succeeds
-<!-- END BEADS INTEGRATION -->
+- Settings live in the user data folder (`app.getPath("userData")`), never inside the app bundle.
+- Anything platform-specific is guarded with `process.platform` and covered by a test where practical.
+- Keep generated output (`dist/`, `electron-dist/`, `dist-electron/`, `.vite/`) out of git.

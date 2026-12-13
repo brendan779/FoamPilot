@@ -448,8 +448,9 @@ export default function App() {
     } else {
       const defaults: AppConfig = {
         backendUrl: "http://127.0.0.1:9000",
-        localCasesPath: "C:\\Dev\\FoamPilot\\cases",
-        paraViewPath: "C:\\Program Files\\ParaView 6.0.1\\bin\\paraview.exe",
+        // Browser-only dev mode (no Electron): no local file access.
+        localCasesPath: "",
+        paraViewPath: "",
         cores: 4,
         dockerCpus: 4,
         dockerMemory: 8,

@@ -1,6 +1,6 @@
 {
   "name": "foampilot",
-  "version": "0.0.2",
+  "version": "0.1.0",
   "description": "Aerodynamics made simple — guided OpenFOAM simulations",
   "type": "module",
   "main": "electron-dist/main.js",
@@ -12,10 +12,12 @@
     "verify:preload": "node -e \"const f=require('fs').readFileSync('electron-dist/preload.js','utf8'); if(!f.includes('require(\\\"electron\\\")')) { console.error('FAIL: preload.js is not CommonJS'); process.exit(1); } console.log('OK: preload.js is CommonJS');\"",
     "build": "tsc && vite build",
     "build:main": "tsc -p tsconfig.electron.json",
-    "build:electron": "npm run build && npm run clean:electron && npm run build:main && npm run build:preload && npm run verify:preload && electron-builder",
+    "build:electron": "npm run build && npm run clean:electron && npm run build:main && npm run build:preload && npm run verify:preload && electron-builder --publish never",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "dist:mac": "npm run build:electron -- --mac",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json"
   },
   "keywords": [
     "cfd",
@@ -23,7 +25,7 @@
     "aerodynamics",
     "simulation"
   ],
-  "author": "OlaafRossi",
+  "author": "brendan779",
   "license": "MIT",
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",
@@ -50,7 +52,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "olaafrossi",
+        "owner": "brendan779",
         "repo": "FoamPilot"
       }
     ],
@@ -61,8 +63,30 @@
       "artifactName": "${productName}-Setup-${version}.${ext}"
     },
     "mac": {
-      "target": "dmg",
-      "icon": "build/icon.png"
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.education",
+      "minimumSystemVersion": "12.0",
+      "darkModeSupport": true,
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
     },
     "linux": {
       "target": "AppImage",
@@ -71,14 +95,19 @@
     "files": [
       "dist/**/*",
       "electron-dist/**/*",
-      "package.json"
+      "package.json",
+      "build/icon.png"
     ],
     "extraResources": [
       {
         "from": "../docker/docker-compose.prod.yml",
         "to": "docker-compose.yml"
       }
-    ]
+    ],
+    "dmg": {
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
+      "title": "FoamPilot ${version}"
+    }
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
@@ -95,5 +124,9 @@
     "recharts": "^3.8.1",
     "tailwindcss": "^4.2.2",
     "three": "^0.183.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/brendan779/FoamPilot.git"
   }
 }
