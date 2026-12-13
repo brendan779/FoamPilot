@@ -67,7 +67,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-latest
             artifact: macos
             flag: --mac
           - os: windows-latest

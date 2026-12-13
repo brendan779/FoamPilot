@@ -49,7 +49,7 @@ jobs:
 
   # ── macOS app build (unsigned smoke test, both architectures) ───────
   macos-build:
-    runs-on: macos-14
+    runs-on: macos-latest
     needs: [frontend]
     defaults:
       run:
